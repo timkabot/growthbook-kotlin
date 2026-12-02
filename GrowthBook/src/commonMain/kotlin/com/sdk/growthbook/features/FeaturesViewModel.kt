@@ -41,11 +41,11 @@ import kotlin.coroutines.resume
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.milliseconds
 
-// Upper bound on a single network round in [FeaturesViewModel.runNetworkRound]. Both recommended
-// dispatchers (Ktor/OkHttp) default to an INFINITE read timeout so a server that accepts the
+// Upper bound on a network round and on suspendFeature's wait for the initial remote result.
+// Both recommended dispatchers (Ktor/OkHttp) default to an INFINITE read timeout so a server that accepts the
 // connection then never responds would otherwise leave awaitRefresh()/suspendFeature() hanging
 // forever. Kept dispatcher-agnostic here so custom NetworkDispatcher impls are bounded too.
-private const val NETWORK_ROUND_TIMEOUT_MILLIS = 30_000L
+internal const val NETWORK_ROUND_TIMEOUT_MILLIS = 30_000L
 
 /**
  * Interface for Feature API Completion Events

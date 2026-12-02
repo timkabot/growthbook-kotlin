@@ -2,6 +2,10 @@ package com.sdk.growthbook
 
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonObject
 import com.sdk.growthbook.evaluators.EvaluationContext
 import com.sdk.growthbook.network.NetworkDispatcher
@@ -24,6 +28,7 @@ import com.sdk.growthbook.features.FeaturesDataSource
 import com.sdk.growthbook.features.FeaturesFlowDelegate
 import com.sdk.growthbook.features.FeaturesViewModel
 import com.sdk.growthbook.features.FetchResult
+import com.sdk.growthbook.features.NETWORK_ROUND_TIMEOUT_MILLIS
 import com.sdk.growthbook.model.GBJson
 import com.sdk.growthbook.model.GBNull
 import com.sdk.growthbook.model.GBArray
@@ -147,8 +152,8 @@ class GrowthBookSDK internal constructor(
         coroutineContext = PlatformDependentIODispatcher,
         cachingLayer = null
     )
-    private var remoteSourceFeaturesFetchResult: FeaturesFetchResult =
-        FeaturesFetchResult.NoResultYet
+    private val remoteSourceFeaturesFetchResult = MutableStateFlow(FeaturesFetchResult.NoResultYet)
+    private val initialFeaturesResult = CompletableDeferred<Unit>()
     // Counterpart of the feature-usage history on the EvalSnapshot, and deliberately not on it:
     // its key carries hashAttribute/hashValue, so it tells users apart on its own and must survive
     // a user change (A -> B -> A would otherwise re-fire A's exposure).
@@ -357,6 +362,7 @@ class GrowthBookSDK internal constructor(
      * multiple times. The instance must not be used after [close].
      */
     fun close() {
+        initialFeaturesResult.cancel(CancellationException("GrowthBook SDK is closed"))
         pluginRegistry?.closeAll()
         featuresViewModel.close()
         // Release the per-feature usage history, as the reference SDK's destroy() does. Its
@@ -393,14 +399,14 @@ class GrowthBookSDK internal constructor(
                     "GrowthBookSDK: Received 304 but no feature payload has been loaded by GrowthBook instance - treating as fetch failure so features are retried."
                 )
             }
-            remoteSourceFeaturesFetchResult = FeaturesFetchResult.Failed
+            recordRemoteFeaturesResult(FeaturesFetchResult.Failed)
             invokeRefreshHandler(
                 false,
                 GBError(Exception("304 received before any feature payload was loaded"))
             )
             return
         }
-        remoteSourceFeaturesFetchResult = FeaturesFetchResult.Success
+        recordRemoteFeaturesResult(FeaturesFetchResult.Success)
 
         if (gbContext.enableLogging) {
             GB.log(
@@ -435,7 +441,7 @@ class GrowthBookSDK internal constructor(
     fun featuresFetchFailed(error: GBError, isRemote: Boolean) {
 
         if (isRemote) {
-            remoteSourceFeaturesFetchResult = FeaturesFetchResult.Failed
+            recordRemoteFeaturesResult(FeaturesFetchResult.Failed)
             invokeRefreshHandler(false, error)
         }
     }
@@ -489,7 +495,7 @@ class GrowthBookSDK internal constructor(
 
         if (features != null) {
             if (isRemote) {
-                remoteSourceFeaturesFetchResult = FeaturesFetchResult.Success
+                recordRemoteFeaturesResult(FeaturesFetchResult.Success)
                 invokeRefreshHandler(true, null)
             }
             diff?.takeIf { it.hasChanges }?.let { featuresChangeHandler?.invoke(it) }
@@ -522,12 +528,11 @@ class GrowthBookSDK internal constructor(
         var attempt = 0
 
         while (true) {
-            when (remoteSourceFeaturesFetchResult) {
+            when (remoteSourceFeaturesFetchResult.value) {
                 FeaturesFetchResult.Success -> return feature(id)
 
                 FeaturesFetchResult.NoResultYet -> {
-                    delay(TIME_FOR_CALL_WAIT_MILLIS.milliseconds)
-                    featuresViewModel.awaitRefresh()
+                    awaitInitialFeaturesResult()
                 }
 
                 FeaturesFetchResult.Failed -> {
@@ -536,7 +541,7 @@ class GrowthBookSDK internal constructor(
                     // discarded by a newer generation): re-join the latest generation without burning
                     // a retry attempt or applying backoff.
                     if (featuresViewModel.awaitRefresh() == FetchResult.Superseded) continue
-                    if (remoteSourceFeaturesFetchResult != FeaturesFetchResult.Failed) continue
+                    if (remoteSourceFeaturesFetchResult.value != FeaturesFetchResult.Failed) continue
                     val delaysMs = backOff.delayFor(attempt)
                     if (gbContext.enableLogging) {
                         GB.log("GrowthBookSDK: suspendFeature: retry attempt ${attempt + 1}/$MAX_RETRY_ATTEMPTS, waiting ${delaysMs}ms")
@@ -546,6 +551,32 @@ class GrowthBookSDK internal constructor(
                 }
             }
         }
+    }
+
+    private suspend fun awaitInitialFeaturesResult() {
+        // Construction starts a fetch outside awaitRefresh's in-flight slot. Observe its result
+        // directly: checking the state then calling awaitRefresh would race with completion and
+        // start a redundant request, even when the first response is already being applied.
+        val result = withTimeoutOrNull(NETWORK_ROUND_TIMEOUT_MILLIS.milliseconds) {
+            initialFeaturesResult.await()
+        }
+        if (result != null) return
+
+        // A dispatcher may never call back. Only the reader that wins this transition reports the
+        // timeout; all readers then share the existing bounded retry path through awaitRefresh.
+        if (remoteSourceFeaturesFetchResult.compareAndSet(
+                FeaturesFetchResult.NoResultYet,
+                FeaturesFetchResult.Failed,
+            )
+        ) {
+            initialFeaturesResult.complete(Unit)
+            invokeRefreshHandler(false, GBError(Exception("Initial feature fetch timed out")))
+        }
+    }
+
+    private fun recordRemoteFeaturesResult(result: FeaturesFetchResult) {
+        remoteSourceFeaturesFetchResult.value = result
+        initialFeaturesResult.complete(Unit)
     }
 
     /**
@@ -967,8 +998,6 @@ class GrowthBookSDK internal constructor(
     //@ThreadLocal
     internal companion object {
 
-        // After this period of time a call status is checked again
-        private const val TIME_FOR_CALL_WAIT_MILLIS = 1000L
         private const val INITIAL_RETRY_DELAY_MILLIS = 1000L
         private const val MAX_RETRY_DELAY_MILLIS = 60_000L
         private const val MAX_RETRY_ATTEMPTS = 5
