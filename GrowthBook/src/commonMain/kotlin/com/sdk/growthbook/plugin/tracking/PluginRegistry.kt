@@ -54,6 +54,26 @@ class PluginRegistry(plugins: List<GrowthBookPlugin>?) {
         }
     }
 
+    /** Opt-in observers own their de-duplication and see each participating evaluation. */
+    fun fireExperimentEvaluated(
+        experiment: GBExperiment,
+        result: GBExperimentResult,
+        attributes: Map<String, GBValue>?,
+    ) {
+        if (!result.inExperiment) return
+
+        for (plugin in plugins) {
+            if (plugin !is GrowthBookExperimentObserver) continue
+            try {
+                plugin.onExperimentEvaluated(experiment, result, attributes)
+            } catch (t: Throwable) {
+                GB.warning(
+                    "Plugin ${plugin::class.simpleName} onExperimentEvaluated failed: $t"
+                )
+            }
+        }
+    }
+
     fun fireFeatureEvaluated(
         featureKey: String,
         result: GBFeatureResult,

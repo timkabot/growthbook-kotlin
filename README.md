@@ -1067,7 +1067,7 @@ plugins, so adding one never costs another sink its events. It is invoked on the
 hand slow work to your own executor — and a logger that throws is logged and swallowed rather than surfacing to the
 caller or breaking evaluation.
 
-Beyond `GrowthBookPlugin` itself there are three opt-in capability interfaces. Implement the ones your plugin needs
+Beyond `GrowthBookPlugin` itself there are opt-in capability interfaces. Implement the ones your plugin needs
 alongside it; plugins that do not implement one are skipped for that hook entirely.
 
 | Interface | Implement it when | What you get |
@@ -1075,6 +1075,7 @@ alongside it; plugins that do not implement one are skipped for that hook entire
 | `CustomEventReceiver` | you want `logEvent(...)` calls | `onEvent(eventName, properties, attributes)` |
 | `AttributesChangeReceiver` | your plugin holds per-user state | `onAttributesChanged(attributes)` on a user change |
 | `FlushablePlugin` | your plugin buffers work | your `flush()` joins the `GrowthBookSDK.flush()` fan-out |
+| `GrowthBookExperimentObserver` | you own exposure identity or delivery | `onExperimentEvaluated(experiment, result, attributes)` before SDK de-duplication |
 
 They are separate interfaces rather than new members on `GrowthBookPlugin` because Kotlin interfaces export to
 Objective-C with every member `@required`, so a new member would break existing Swift conformances even with a default
@@ -1086,6 +1087,16 @@ body — a brand-new interface breaks nobody. Every future optional hook follows
 > implementor of that interface. Code written against the interface cannot log custom events, so hold the concrete type
 > where you need them. `FakeGrowthBook` mirrors the method (with `loggedEvents()` / `wasLogged(name)` to assert on),
 > which is likewise reachable only through the concrete type.
+
+`GrowthBookExperimentObserver` receives every participating experiment evaluation, including remote-evaluated tracks.
+It is useful when exposures must be de-duplicated by account and phase while assignment uses an installation ID.
+The `attributes` argument is captured with the evaluation. Keep that identity with any queued delivery, implement
+thread-safe de-duplication, and retry failed deliveries in your queue. The callback runs on the evaluating thread,
+so it should only reserve a key and enqueue work. Do not send HTTP requests directly from it.
+
+Implement it alongside `GrowthBookPlugin` and register the plugin through `setPlugins`. Existing `onExperimentViewed`,
+the legacy tracking callback and the event logger keep their SDK de-duplication. An observer that also sends the same
+exposure from `onExperimentViewed` must de-duplicate those paths itself.
 
 ### Reusing one instance across users
 

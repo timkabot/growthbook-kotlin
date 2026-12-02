@@ -110,6 +110,13 @@ internal fun EvaluationContext.fireExperimentViewed(
     attributes = userContext.attributes,
 )
 
+internal fun EvaluationContext.observeExperimentEvaluation(
+    experiment: GBExperiment,
+    result: GBExperimentResult,
+) {
+    pluginRegistry?.fireExperimentEvaluated(experiment, result, userContext.attributes)
+}
+
 internal fun EvaluationContext.fireFeatureEvaluated(
     featureKey: String,
     result: GBFeatureResult,

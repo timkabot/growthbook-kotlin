@@ -20,6 +20,7 @@ import com.sdk.growthbook.model.GBString
 import com.sdk.growthbook.model.GBValue
 import com.sdk.growthbook.plugin.fireExperimentViewed
 import com.sdk.growthbook.plugin.fireFeatureEvaluated
+import com.sdk.growthbook.plugin.observeExperimentEvaluation
 import com.sdk.growthbook.utils.GBTrackData
 import com.sdk.growthbook.utils.GBUtils
 import com.sdk.growthbook.utils.GBUtils.Companion.getAttributes
@@ -221,6 +222,7 @@ internal class GBFeatureEvaluator(
                          */
                         if (rule.tracks != null) {
                             rule.tracks.forEach { track: GBTrackData ->
+                                evaluationContext.observeExperimentEvaluation(track.experiment, track.result)
                                 val isTrackedFlag = evaluationContext
                                     .gbExperimentHelper
                                     .isTracked(

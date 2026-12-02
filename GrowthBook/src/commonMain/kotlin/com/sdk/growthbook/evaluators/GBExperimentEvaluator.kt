@@ -8,6 +8,7 @@ import com.sdk.growthbook.model.GBExperiment
 import com.sdk.growthbook.model.GBFeatureSource
 import com.sdk.growthbook.model.GBExperimentResult
 import com.sdk.growthbook.plugin.fireExperimentViewed
+import com.sdk.growthbook.plugin.observeExperimentEvaluation
 import com.sdk.growthbook.utils.GBUtils
 import com.sdk.growthbook.kotlinx.serialization.from
 import com.sdk.growthbook.utils.GBUtils.Companion.getAttributes
@@ -414,6 +415,7 @@ internal class GBExperimentEvaluator(
          * 18. Fire context.trackingClosure if set and the combination of hashAttribute,
          * hashValue, experiment.key, and variationId has not been tracked before
          */
+        evaluationContext.observeExperimentEvaluation(experiment, result)
         if (!evaluationContext.gbExperimentHelper.isTracked(experiment, result)) {
             try {
                 evaluationContext.trackingCallback(experiment, result)
